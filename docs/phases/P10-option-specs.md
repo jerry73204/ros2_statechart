@@ -1,6 +1,6 @@
 # P10: Option specs
 
-Status: proposed.
+Status: accepted (2026-12-06); being built.
 
 ## Goal
 
