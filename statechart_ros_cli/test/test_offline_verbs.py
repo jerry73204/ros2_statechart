@@ -15,6 +15,7 @@
 
 """The offline verbs: validate, diagram, export (P1)."""
 
+import json
 import os
 import subprocess
 
@@ -22,6 +23,7 @@ from lxml import etree
 import pytest
 from statechart_ros.loader import load_chart
 import statechart_ros.validate
+import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 README = os.path.join(HERE, 'charts', 'readme_example.scxml')
@@ -163,6 +165,37 @@ def test_slots_lists_the_registered_options(tmp_path, monkeypatch):
     lines = result.stdout.splitlines()
     assert lines[0] == 'step:'
     assert f'  HORN: {tmp_path}/share/steps_b/charts/x.scxml (steps_b)' in lines
-    assert ('problem: slot "step": option "PASS_DOOR" is registered by more than one package '
-            '(steps_a, steps_b)') in lines
+    index_file = f'{tmp_path}/share/ament_index/resource_index/statechart_slots'
+    assert ('problem: slot "step": option "PASS_DOOR" is registered more than once: '
+            f'{index_file}/steps_a (steps_a), {index_file}/steps_b (steps_b)') in lines
     assert ros2('slots', 'nothing').stdout == 'nothing: no options registered\n'
+
+
+def test_slots_prints_the_specs_of_options(tmp_path, monkeypatch):
+    share = tmp_path / 'share' / 'door_steps'
+    (share / 'actions' / 'PASS_DOOR').mkdir(parents=True)
+    spec = {'name': 'PASS_DOOR', 'params': {'door': 'str',
+                                            'timeout': {'type': 'float', 'default': 30.0}},
+            'outcomes': ['succeeded', 'failed'], 'claims': ['door_controller']}
+    (share / 'actions' / 'PASS_DOOR' / 'action.yaml').write_text(yaml.safe_dump(spec))
+    (share / 'actions' / 'PASS_DOOR' / 'chart.scxml').write_text('<scxml/>')
+    index = tmp_path / 'share' / 'ament_index' / 'resource_index' / 'statechart_slots'
+    index.mkdir(parents=True)
+    (index / 'door_steps').write_text('step:\n  specs: actions/*/action.yaml\n')
+    monkeypatch.setenv('AMENT_PREFIX_PATH', os.pathsep.join(
+        [str(tmp_path), os.environ.get('AMENT_PREFIX_PATH', '')]))
+    result = ros2('slots', 'step')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == [
+        'step:',
+        f'  PASS_DOOR: {share}/actions/PASS_DOOR/chart.scxml (door_steps)',
+        f'    spec: {share}/actions/PASS_DOOR/action.yaml',
+        '    params: door (str), timeout (float, default 30.0)',
+        '    outcomes: succeeded failed']
+    result = ros2('slots', '--json')
+    assert result.returncode == 0, result.stdout + result.stderr
+    table = json.loads(result.stdout)
+    assert table['problems'] == []
+    [entry] = table['slots']['step']['PASS_DOOR']
+    assert entry['spec'] == spec and entry['package'] == 'door_steps'
+    assert entry['chart'] == f'{share}/actions/PASS_DOOR/chart.scxml'

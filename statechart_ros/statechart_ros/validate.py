@@ -278,18 +278,18 @@ def check_children(spec, check_types, check_model, seen):
     found = []
     for inv in spec.invokes.values():
         if inv.kind == 'ros/chart' and inv.attrs.get(CHILD_PATH):
-            children = [(f'ros:chart {inv.attrs["src"]}', inv.attrs[CHILD_PATH])]
+            children = [(f'ros:chart {inv.attrs["src"]}', inv.attrs[CHILD_PATH], None)]
         elif inv.kind == 'ros/slot':
-            children = [(f'ros:slot {inv.attrs.get("name")} option {option}', path)
-                        for option, path in sorted((inv.attrs.get(SLOT_OPTIONS) or {}).items())]
+            children = [(f'ros:slot {inv.attrs.get("name")} option {name}', option.path, option)
+                        for name, option in sorted((inv.attrs.get(SLOT_OPTIONS) or {}).items())]
         else:
             continue
-        for what, path in children:
+        for what, path, option in children:
             if os.path.abspath(path) in seen:
                 found.append(_f(spec, inv.line, 7, f'{what}: a chart may not include itself'))
                 continue
             try:
-                child = load_chart(path)
+                child = load_chart(path, spec_params=option.defaults if option else None)
             except (ChartError, OSError) as exc:
                 found.append(_f(spec, inv.line, 1, f'{what}: {exc}'))
                 continue
@@ -305,13 +305,33 @@ def check_children(spec, check_types, check_model, seen):
                 found.append(_f(spec, inv.line, 5, f'{what} has no top-level <final>: it '
                                                    'would never end'))
             if inv.kind == 'ros/slot':
-                outcomes = (inv.attrs.get('outcomes') or '').split()
-                extra = [f for f in finals if f not in outcomes]
-                if extra:
-                    found.append(_f(spec, inv.line, 5, f'{what} ends in {", ".join(extra)}, '
-                                                       "not among the slot's outcomes "
-                                                       f'({", ".join(outcomes)})'))
+                found += _check_option_outcomes(spec, inv, what, option, finals)
             found += validate(child, check_types, check_model, seen)
+    return found
+
+
+def _check_option_outcomes(spec, inv, what, option, finals):
+    """Rule 5 for a slot option: its spec's outcomes, or else its finals, among the slot's."""
+    found = []
+    outcomes = (inv.attrs.get('outcomes') or '').split()
+    declared = option.outcomes if option is not None else None
+    if declared is None:
+        extra = [f for f in finals if f not in outcomes]
+        if extra:
+            found.append(_f(spec, inv.line, 5, f'{what} ends in {", ".join(extra)}, '
+                                               "not among the slot's outcomes "
+                                               f'({", ".join(outcomes)})'))
+        return found
+    extra = [o for o in declared if o not in outcomes]
+    if extra:
+        found.append(_f(spec, inv.line, 5, f'{what}: the outcomes of {option.source} '
+                                           f'({", ".join(extra)}) are not among the slot\'s '
+                                           f'outcomes ({", ".join(outcomes)})'))
+    extra = [f for f in finals if f not in declared]
+    if extra:
+        found.append(_f(spec, inv.line, 5, f'{what} ends in {", ".join(extra)}, not among '
+                                           f'the outcomes of {option.source} '
+                                           f'({", ".join(declared)})'))
     return found
 
 

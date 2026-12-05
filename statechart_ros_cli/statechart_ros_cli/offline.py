@@ -101,10 +101,24 @@ def check_interface(chart, path, out=None):
     return len(changes)
 
 
-def slots_text(slot=None):
-    """Return the registered slot options as text, and the registration problems."""
-    from statechart_ros.slots import registered
+def slots_text(slot=None, as_json=False):
+    """Return the registered slot options as text (or JSON), and the registration problems."""
+    from statechart_ros.slots import duplicate, registered
     options, problems = registered()
+    for name in sorted(options):
+        for option, candidates in sorted(options[name].items()):
+            if len(candidates) > 1 and (not slot or name == slot):
+                problems.append(duplicate(name, option, candidates))
+    if as_json:
+        import json
+        table = {name: {option: [{'package': c.package, 'chart': c.path, 'source': c.source,
+                                  'spec': c.spec} for c in candidates]
+                        for option, candidates in sorted(options[name].items())}
+                 for name in sorted(options) if not slot or name == slot}
+        if slot and slot not in table:
+            table[slot] = {}
+        text = json.dumps({'slots': table, 'problems': problems}, indent=2, default=str)
+        return text + '\n', problems
     lines = []
     for name in sorted(options):
         if slot and name != slot:
@@ -113,10 +127,21 @@ def slots_text(slot=None):
         for option, candidates in sorted(options[name].items()):
             for c in candidates:
                 lines.append(f'  {option}: {c.path} ({c.package})')
-            if len(candidates) > 1:
-                problems.append(f'slot "{name}": option "{option}" is registered by more than '
-                                f'one package ({", ".join(c.package for c in candidates)})')
+                if c.spec is None:
+                    continue
+                lines.append(f'    spec: {c.source}')
+                params = ', '.join(_param_text(p, entry) for p, entry in c.params.items())
+                lines.append(f'    params: {params or "none"}')
+                if c.outcomes is not None:
+                    lines.append(f'    outcomes: {" ".join(c.outcomes)}')
     if slot and not any(line == f'{slot}:' for line in lines):
         lines.append(f'{slot}: no options registered')
     lines += [f'problem: {p}' for p in problems]
     return ''.join(line + '\n' for line in lines), problems
+
+
+def _param_text(name, entry):
+    text = f'{name} ({entry.get("type")}'
+    if 'default' in entry:
+        text += f', default {entry["default"]!r}'
+    return text + ')'

@@ -2,6 +2,10 @@
 Changelog for package statechart_ros_nav2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+0.1.9 (2026-12-06)
+------------------
+* No changes; released with statechart_ros 0.1.9.
+
 0.1.8 (2026-11-01)
 ------------------
 * No changes; released with statechart_ros 0.1.8.

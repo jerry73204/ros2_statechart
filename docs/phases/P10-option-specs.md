@@ -1,6 +1,6 @@
 # P10: Option specs
 
-Status: accepted (2026-12-06); being built.
+Status: done (2026-12-06), released in 0.1.9.
 
 ## Goal
 
@@ -47,7 +47,8 @@ application reads the same file for the rest.
 - **Inputs declared once.** The loader adds a `<data>` for each parameter
   that the chart does not declare: the default if one is given, `None`
   otherwise. A chart that declares a `<data>` with a parameter's name is
-  an error (rule 10, new): the spec is the source. The `data` builder's
+  an error (rule 11, new; rule 10 was already the check of chart
+  expressions, now listed with the others): the spec is the source. The `data` builder's
   keys are checked against the parameters and the chart's own `<data>`, as
   now.
 - **Validation.**
@@ -65,7 +66,8 @@ application reads the same file for the rest.
   - `ros2 statechart slots [SLOT]` prints each option's parameters and
     outcomes; `--json` prints the whole specs.
 - **Documents.** FORMAT.md's section on slots gains the spec form and rule
-  10; a tutorial step converts the door example to a spec.
+  11, and its slot example is given as a spec too. No tutorial covers slots
+  yet, so there is no tutorial step to convert.
 
 ## Checks
 
@@ -73,7 +75,7 @@ application reads the same file for the rest.
   - a spec registered by glob is an option, with its chart beside it or
     named;
   - parameters become the option's datamodel, defaults included;
-  - a chart repeating a parameter as `<data>` is reported (rule 10);
+  - a chart repeating a parameter as `<data>` is reported (rule 11);
   - outcomes outside the slot's, and finals outside the spec's, are
     reported;
   - duplicate names across two packages are reported;

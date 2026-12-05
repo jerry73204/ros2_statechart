@@ -385,20 +385,24 @@ class ChartKind(InvokeKind):
         from statechart_ros.loader import CHILD_PATH
         return {'': self.attrs[CHILD_PATH]}
 
+    def child_params(self, option):
+        """Return the <data> an option's spec declares (none for a ros:chart)."""
+        return {}
+
     def setup(self):
         self.children = {}
         self.current = None
         for option, path in self.child_paths().items():
-            self.children[option] = self._child_runner(option, path)
+            self.children[option] = self._child_runner(option, path, self.child_params(option))
         self.autoforward = self.attr('autoforward')
 
-    def _child_runner(self, option, path):
+    def _child_runner(self, option, path, spec_params=None):
         from statechart_ros.host import ChildHost
         from statechart_ros.loader import load_chart
         from statechart_ros.runtime import ChartRunner
         from statechart_ros.validate import import_model
         parent = self.host.runner
-        spec = load_chart(path)
+        spec = load_chart(path, spec_params=spec_params)
         user = None
         if spec.model_class:
             cls = import_model(spec.model_class)
@@ -468,7 +472,8 @@ class ChartKind(InvokeKind):
             raise ValueError(f'data for values the child chart does not declare: '
                              f'{", ".join(unknown)}')
         try:
-            variant = load_chart(runner.spec.path, params=values, load_engine=False)
+            variant = load_chart(runner.spec.path, params=values, load_engine=False,
+                                 spec_params=runner.spec.spec_params)
             return load_engine_class(variant)
         except ChartError as exc:
             raise ValueError(f'the child chart with this data: {exc}') from None
@@ -529,7 +534,12 @@ class SlotKind(ChartKind):
 
     def child_paths(self):
         from statechart_ros.loader import SLOT_OPTIONS
-        return dict(self.attrs.get(SLOT_OPTIONS) or {})
+        return {name: option.path
+                for name, option in (self.attrs.get(SLOT_OPTIONS) or {}).items()}
+
+    def child_params(self, option):
+        from statechart_ros.loader import SLOT_OPTIONS
+        return (self.attrs.get(SLOT_OPTIONS) or {})[option].defaults
 
     def select(self, invocation):
         runner = self.host.runner

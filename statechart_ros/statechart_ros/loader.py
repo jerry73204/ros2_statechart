@@ -87,7 +87,7 @@ OUTPUT_ATTRS = {
 }
 DOC = 'doc'  # accepted on every ros: element: what it means for other packages
 CHILD_PATH = 'sc_ros_path'  # the resolved file of a ros:chart, added by the loader
-SLOT_OPTIONS = 'sc_ros_options'  # a ros:slot's options, name -> chart file, added by the loader
+SLOT_OPTIONS = 'sc_ros_options'  # a ros:slot's options, name -> slots.Option, added by the loader
 _REF = 'sc_ros_ref'  # marks a collected ros:outcome with its generated name
 INVOKE_TAGS = {
     'action': 'ros/action', 'service_call': 'ros/service_call', 'wait_for': 'ros/wait_for',
@@ -235,6 +235,7 @@ class ChartSpec:
     sends: list = field(default_factory=list)       # (line, attrs) of <send>
     expressions: list = field(default_factory=list)  # (line, role, text, state)
     findings: list = field(default_factory=list)    # problems found while reading
+    spec_params: dict = field(default_factory=dict)  # <data> declared from an option's spec
 
     def finding(self, line, rule, message, severity='error'):
         self.findings.append(Finding(self.path or '<chart>', line or 0, rule, message, severity))
@@ -338,7 +339,7 @@ def _nest_children(spec, structure, depth, prefix=''):
             _nest_child(structure, by_id, prefix + state, inv.attrs[CHILD_PATH])
         elif inv.kind == 'ros/slot':
             owner = prefix + state
-            for option, path in sorted((inv.attrs.get(SLOT_OPTIONS) or {}).items()):
+            for option, registered in sorted((inv.attrs.get(SLOT_OPTIONS) or {}).items()):
                 group = f'{owner}/{option}'
                 entry = {'id': group, 'kind': 'compound', 'parent': owner, 'initial': [],
                          'history': '', 'children': [], 'line': inv.line, 'chart': owner,
@@ -347,13 +348,13 @@ def _nest_children(spec, structure, depth, prefix=''):
                 by_id[group] = entry
                 if owner in by_id:
                     by_id[owner]['children'].append(group)
-                _nest_child(structure, by_id, group, path)
+                _nest_child(structure, by_id, group, registered.path, registered.defaults)
 
 
-def _nest_child(structure, by_id, owner, path):
+def _nest_child(structure, by_id, owner, path, spec_params=None):
     """Add one child chart's states and transitions under ``owner``."""
     try:
-        child = load_chart(path, load_engine=False)
+        child = load_chart(path, load_engine=False, spec_params=spec_params)
     except (ChartError, OSError):
         return
     sub = child.structure()
@@ -458,14 +459,18 @@ def parse(text, path='<chart>'):
     return root
 
 
-def load_chart(source, params=None, name=None, text=None, load_engine=True):
+def load_chart(source, params=None, name=None, text=None, load_engine=True,
+               spec_params=None):
     """
     Read a chart and return its ``ChartSpec``.
 
     ``source`` is a file path or ``package://`` URL (or, with ``text``, a name
     for messages). ``params`` maps ``ros:param`` names to values that replace
-    the ``<data>`` defaults. Problems that do not prevent reading are collected
-    in ``spec.findings``; ``validate`` adds the remaining checks.
+    the ``<data>`` defaults. ``spec_params`` maps names to the defaults of
+    ``<data>`` the loader declares (a slot option's spec, FORMAT.md section
+    5); the chart may not declare them itself (rule 11). Problems that do not
+    prevent reading are collected in ``spec.findings``; ``validate`` adds the
+    remaining checks.
     """
     path = resolve_path(source) if source else None
     if text is None:
@@ -478,6 +483,15 @@ def load_chart(source, params=None, name=None, text=None, load_engine=True):
     spec = ChartSpec(name=name, path=path or '<chart>', text=text)
     spec.initial = tuple((root.get('initial') or '').split())
     _collect(spec, root)
+    for data_name, default in (spec_params or {}).items():
+        if data_name in spec.data:
+            line = next((d.sourceline for d in root.iter(_q('data'))
+                         if d.get('id') == data_name), 1)
+            spec.finding(line, 11, f'<data id="{data_name}"> repeats a parameter of the '
+                                   "option's spec, which declares it")
+            continue
+        spec.data[data_name] = repr(default)
+        spec.spec_params[data_name] = default
     engine_root, plain_root = _expand(spec, root, params or {})
     spec.engine_doc = _serialize(engine_root)
     spec.plain_doc = _serialize(plain_root)
@@ -720,7 +734,7 @@ def _slot_options(spec, line, slot):
     if not found and not problems:
         spec.finding(line, 1, f'ros:slot "{slot}" has no options: no installed package '
                               f'registers one ({RESOURCE_TYPE} in the ament index)', 'warning')
-    return {name: option.path for name, option in found.items()}
+    return found
 
 
 class _AttrView:
@@ -784,6 +798,8 @@ def _expand(spec, root, params):
             _remove(el)
     _declare_data(engine, REFUSAL_VAR, repr(''))
     _declare_data(engine, IGNORE_VAR, repr(''))
+    for name, value in spec.spec_params.items():
+        _declare_data(engine, name, repr(value))
     for name, value in params.items():
         if name in spec.data:
             _set_data(engine, name, repr(value))

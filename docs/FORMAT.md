@@ -334,10 +334,52 @@ step:
   PASS_DOOR: charts/pass_door.scxml
 ```
 
+Or it names **spec files**, one per option, by a glob relative to the
+package's share directory (or a list of globs), under the key `specs`:
+
+```yaml
+step:
+  specs: actions/*/action.yaml
+```
+
+A spec is a YAML mapping that describes one option; it is the only place
+the option's name, inputs and statuses are written:
+
+```yaml
+# actions/PASS_DOOR/action.yaml
+name: PASS_DOOR
+params:
+  door: str
+  timeout: {type: float, default: 30.0}
+outcomes: [succeeded, failed, cancelled]
+claims: [door_controller]      # a key of the application's own
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | the option's name (what `select` matches); required |
+| `chart` | the chart, relative to the spec file or a `package://` URL; default `chart.scxml` beside the spec |
+| `params` | a mapping from input name to a type name, or to a mapping with `type` and `default`; each becomes a `<data>` of the option |
+| `outcomes` | the option's statuses: each among the slot's `outcomes`, and the chart's top-level finals among them (rule 5) |
+
+Other keys are the application's: ros2_statechart keeps them and returns
+the whole mapping with the option (`statechart_ros.slots.options_for(slot)`
+gives each `Option` its `spec`; `None` for an option registered by path).
+The type name is not checked against values; it is for people and for the
+application. Both forms may be used in one file and in one slot, so a slot
+named `specs` cannot register an option called `specs` by path.
+
+- **Inputs from the spec.** The loader adds to the option's datamodel a
+  `<data>` for each parameter, with its `default` (`None` without one).
+  The chart does not declare them again (rule 11): the spec is their
+  source. The chart reads them as datamodel values, and the slot's `data`
+  builder sets them like any other `<data>`.
 - **Loading.** The options are resolved when the parent is loaded and
   validated as its child charts; the set does not change while the node
-  runs. Two packages registering the same option is an error naming both;
-  a slot without options is a warning.
+  runs. Two registrations of the same option (from two packages, or two
+  specs with one name) are an error naming both files; a spec without
+  `name`, a spec whose chart is missing and a glob that matches no file
+  are errors naming the file; a slot without options is a warning.
 - **Running.** No option under the selected name ends the invoke at once
   with an empty status and the reason in `error_msg` (`status="*"` routes
   it). Otherwise the option runs exactly as a `ros:chart` child.
@@ -346,7 +388,9 @@ step:
   status and transitions use the same ids.
 - **Interface.** A slot's options are not in the parent's interface file
   (they depend on what is installed); each option's package ships its own.
-- `ros2 statechart slots [SLOT]` lists the registered options.
+- `ros2 statechart slots [SLOT]` lists the registered options, with the
+  parameters and outcomes of those that have a spec; `--json` prints the
+  whole specs.
 
 ## 6. Validation (`ros2 statechart validate`)
 
@@ -385,7 +429,10 @@ Errors stop the node from starting and fail CI:
    `target`, `transition`, `event_data`, `machine`, `model` (names the engine
    passes to callbacks, which a datamodel value could not be read under) or
    `datamodel`, and no name starting `sc_ros_`; state ids are Python identifiers (the engine derives callback
-   names such as `on_invoke_<state>` from them).
+   names such as `on_invoke_<state>` from them);
+10. every expression is a chart expression (section 8);
+11. a slot option's chart declares no `<data>` with the name of one of its
+    spec's `params` (the loader declares them from the spec).
 
 ## 7. Compatibility with other SCXML tools
 

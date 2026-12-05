@@ -183,8 +183,8 @@ def test_an_option_registered_twice_is_an_error(parent, tmp_path, monkeypatch):
     register(tmp_path / 'other', monkeypatch, {'A': OPTION_A}, package='other_steps')
     spec = load_chart(str(parent))
     messages = [f.message for f in errors(validate(spec))]
-    assert any('option "A" is registered by more than one package (fake_steps, other_steps)'
-               in m for m in messages), messages
+    assert any('option "A" is registered more than once:' in m and '(fake_steps)' in m
+               and '(other_steps)' in m for m in messages), messages
 
 
 def test_an_option_ending_outside_the_outcomes_is_an_error(parent, tmp_path, monkeypatch):

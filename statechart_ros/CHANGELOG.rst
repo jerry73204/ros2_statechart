@@ -2,6 +2,12 @@
 Changelog for package statechart_ros
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+0.1.9 (2026-12-06)
+------------------
+* Option specs: a slot may register its options by spec files, ``specs: GLOB`` (or a list of globs, relative to the package's share directory) beside the options mapped to charts. A spec is a YAML mapping with ``name``, ``chart`` (default ``chart.scxml`` beside it), ``params`` (a type name or ``{type, default}`` each) and ``outcomes``; other keys are kept for the application. The loader declares a ``<data>`` for each parameter, with its default or ``None``; a chart that declares one itself is an error (rule 11). The spec's outcomes must be among the slot's and the chart's finals among them (rule 5). A spec without a name, a missing chart and a glob without files are errors naming the file; two registrations of one option name both files (FORMAT.md section 5, docs/phases/P10-option-specs.md).
+* ``statechart_ros.slots.Option`` gains ``spec`` (the whole mapping, or ``None`` for an option registered by path) and ``source`` (the file that registered it), with ``params``, ``defaults`` and ``outcomes`` read from the spec. ``options_for(slot)`` reports only the problems of that slot.
+* FORMAT.md lists rule 10 (chart expressions) with the other validation rules.
+
 0.1.8 (2026-11-01)
 ------------------
 * Slots (``ros:slot``): a state runs the child chart that the datamodel value ``select`` names, from the options installed packages register under ``statechart_slots`` in the ament resource index; the slot's ``outcomes`` are its statuses. Options are resolved and validated with the parent (finals among the outcomes, no inputs of their own); two packages registering one option is an error, a slot without options a warning. The options' states appear under ``STATE/OPTION`` in the structure and the status (FORMAT.md section 5, docs/phases/P9-slots.md).

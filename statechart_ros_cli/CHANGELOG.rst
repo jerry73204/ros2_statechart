@@ -2,6 +2,10 @@
 Changelog for package statechart_ros_cli
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+0.1.9 (2026-12-06)
+------------------
+* ``ros2 statechart slots [SLOT]`` prints each spec option's spec file, parameters and outcomes; ``--json`` prints the options with their whole specs and the problems.
+
 0.1.8 (2026-11-01)
 ------------------
 * ``ros2 statechart slots [SLOT]``: the options installed packages register for slots, and conflicting registrations (exit 1).
