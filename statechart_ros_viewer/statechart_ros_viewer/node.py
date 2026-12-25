@@ -19,12 +19,20 @@
 Parameters: ``port`` (default 8095), ``address`` (default ``0.0.0.0``, every
 interface of the robot), ``history`` (transitions kept per chart, default
 1000), ``discovery_period`` (seconds between looks for new charts).
+
+``main`` takes SIGINT and SIGTERM itself (a second signal ends the process at
+once) and stops in order with ROS still up: the HTTP server and its event
+streams, the executor, the node, then ROS; exit code 0.
 """
 
+import sys
+import threading
+
 import rclpy
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from statechart_ros.spin import spin
+from rclpy.signals import SignalHandlerOptions
+from statechart_ros.spin import spin_until_stopped, stop_on_signals
 from statechart_ros_viewer.server import ViewerServer
 from statechart_ros_viewer.tracker import ChartTracker
 
@@ -54,16 +62,29 @@ class ViewerNode(Node):
         return super().destroy_node()
 
 
+# Seconds the executor's running callbacks get once spinning has stopped.
+CALLBACKS_TIMEOUT = 0.5
+
+
 def main(args=None):
-    rclpy.init(args=args)
+    # rclpy's signal handler would shut ROS down at once, under the HTTP
+    # server's threads; here a signal only asks for the ordered stop.
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    stop = stop_on_signals()
     node = ViewerNode()
     executor = MultiThreadedExecutor()
     executor.add_node(node)
-    try:
-        spin(executor)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_until_stopped(executor, stop)
+    node.server.stop()
+    stopper = threading.Thread(target=executor.shutdown, daemon=True,
+                               name='statechart-viewer-stop-executor')
+    stopper.start()
+    stopper.join(CALLBACKS_TIMEOUT)
+    left = [t.name for t in threading.enumerate()
+            if t.name.startswith('statechart-viewer') and t.is_alive()
+            and t is not threading.current_thread()]
+    if left:
+        node.get_logger().warning(f'{left[0]} still running after the stop')
+    node.destroy_node()
+    rclpy.try_shutdown()
+    sys.stdout.flush()

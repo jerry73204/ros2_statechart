@@ -4,6 +4,7 @@ Changelog for package statechart_ros
 
 Forthcoming
 -----------
+* ``statechart_ros.spin.stop_on_signals()`` and ``spin_until_stopped(executor, stop)``: the SIGINT and SIGTERM handling of ``statechart_node`` (a second signal ends the process at once), public for other programs' ``main`` that initialize rclpy with ``SignalHandlerOptions.NO`` and stop in order with ROS still up; ``statechart_node`` uses them.
 * The interface check reads action servers and clients by the ``Node`` methods where rclpy has them (Lyrical and later, where ``rclpy.action.graph`` is gone) and by ``rclpy.action.graph`` on Humble, Jazzy and Kilted.
 
 0.1.10 (2026-12-25)

@@ -124,6 +124,10 @@ trees, a docking server's states) remains theirs.
   spins a `StatechartNode` on its own executor calls `shut_down(node,
   executor)` the same way; `StatechartNode.destroy_node` finishes the
   teardown too.
+  The signal handling is `statechart_ros.spin.stop_on_signals` and
+  `spin_until_stopped`; the viewer's and `fake_battery`'s `main` use them
+  too and stop their own work (the viewer's HTTP server and event streams)
+  before the executor, the node and ROS.
 - **Parameters.** `chart` (path or `package://`), `autostart`,
   `debug_events`, `status_rate_max` (Hz, default 20; status changes in
   between are coalesced), `datamodel_publish` (names of datamodel values in

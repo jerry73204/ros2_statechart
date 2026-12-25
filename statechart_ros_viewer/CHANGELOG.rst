@@ -2,6 +2,11 @@
 Changelog for package statechart_ros_viewer
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Ordered shutdown: ``viewer`` takes SIGINT and SIGTERM itself (``SignalHandlerOptions.NO``, ``statechart_ros.spin.stop_on_signals``) and stops the HTTP server and its event streams, then the executor, the node and ROS; exit code 0. Before, rclpy's handler shut ROS down first and the server was stopped afterwards. An event stream now ends within 0.2 s of the stop and closes its connection (it used to wait up to 15 s and keep the connection open); ``ViewerServer.stop`` waits for the server thread and may be called twice.
+* ``test_shutdown.py``: SIGINT and SIGTERM with an event stream open: exit code 0 under 5 s, no traceback, the stream ended and the port closed.
+
 0.1.10 (2026-12-25)
 -------------------
 * No changes; released with statechart_ros 0.1.10.

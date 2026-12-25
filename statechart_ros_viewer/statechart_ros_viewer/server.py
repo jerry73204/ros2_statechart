@@ -34,6 +34,8 @@ from urllib.parse import parse_qs, urlparse
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
 KEEPALIVE = 15.0
+# Seconds an event stream waits before it looks whether the server stops.
+STREAM_POLL = 0.2
 
 
 class ViewerServer(ThreadingHTTPServer):
@@ -46,18 +48,25 @@ class ViewerServer(ThreadingHTTPServer):
         self.tracker = tracker
         self.logger = logger
         self.closing = threading.Event()
+        self.thread = None
         super().__init__((address, port), Handler)
 
     def start(self):
-        thread = threading.Thread(target=self.serve_forever, daemon=True,
-                                  name='statechart-viewer-http')
-        thread.start()
-        return thread
+        self.thread = threading.Thread(target=self.serve_forever, daemon=True,
+                                       name='statechart-viewer-http')
+        self.thread.start()
+        return self.thread
 
-    def stop(self):
+    def stop(self, timeout=1.0):
+        """Stop serving and end the event streams; safe to call twice."""
+        if self.closing.is_set():
+            return
         self.closing.set()
-        self.shutdown()
+        if self.thread is not None:
+            self.shutdown()     # waits for serve_forever, so only once it runs
         self.server_close()
+        if self.thread is not None:
+            self.thread.join(timeout)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -143,18 +152,24 @@ class Handler(BaseHTTPRequestHandler):
         tracker.listen(listener)
         try:
             self._write_event('charts', None, tracker.summaries())
+            quiet = 0.0
             while not self.server.closing.is_set():
                 try:
-                    kind, chart, payload = events.get(timeout=KEEPALIVE)
+                    kind, chart, payload = events.get(timeout=STREAM_POLL)
                 except queue.Empty:
-                    self.wfile.write(b': keepalive\n\n')
-                    self.wfile.flush()
+                    quiet += STREAM_POLL
+                    if quiet >= KEEPALIVE:
+                        self.wfile.write(b': keepalive\n\n')
+                        self.wfile.flush()
+                        quiet = 0.0
                     continue
+                quiet = 0.0
                 self._write_event(kind, chart, payload)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
             tracker.unlisten(listener)
+            self.close_connection = True    # the stream ends with its connection
 
     def _write_event(self, kind, chart, payload):
         data = json.dumps({'node': chart, 'payload': payload})

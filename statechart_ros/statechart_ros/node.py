@@ -25,7 +25,6 @@ import ast
 import json
 import os
 import re
-import signal
 import sys
 import threading
 import time
@@ -45,7 +44,7 @@ from statechart_ros import introspection
 from statechart_ros.host import destroy_waitable, finish_teardown, qos_profile, RosHost
 from statechart_ros.loader import ChartError, load_chart
 from statechart_ros.runtime import call_with, ChartRunner, to_json
-from statechart_ros.spin import InvalidHandle
+from statechart_ros.spin import InvalidHandle, stop_on_signals
 from statechart_ros.validate import errors, import_interface, import_model, matches, validate
 from statechart_ros_msgs.srv import GetStructure, SendEvent
 
@@ -687,25 +686,11 @@ def shut_down(node, executor, chart_timeout=CHART_STOP_TIMEOUT,
     return left
 
 
-def _stop_on_signals():
-    """Return an Event that SIGINT or SIGTERM sets; a second signal ends the process."""
-    stop = threading.Event()
-
-    def handler(signum, frame):
-        if stop.is_set():
-            os._exit(1)
-        stop.set()
-
-    signal.signal(signal.SIGINT, handler)
-    signal.signal(signal.SIGTERM, handler)
-    return stop
-
-
 def main(args=None):
     # rclpy's signal handler would shut the context down at once, under the
     # chart's threads; here a signal only asks for the ordered stop.
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
-    stop = _stop_on_signals()
+    stop = stop_on_signals()
     node = StatechartNode()
     executor = MultiThreadedExecutor()
     executor.add_node(node)

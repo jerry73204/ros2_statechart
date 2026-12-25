@@ -22,9 +22,11 @@ the last message on ``charging`` (``std_msgs/Bool``) was true.
 """
 
 import rclpy
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import BatteryState
+from statechart_ros.spin import spin_until_stopped, stop_on_signals
 from std_msgs.msg import Bool
 
 
@@ -57,13 +59,14 @@ class FakeBattery(Node):
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    # SIGINT and SIGTERM stop spinning; the node is destroyed before ROS shuts
+    # down, as statechart_node does (rclpy's handler would shut ROS down first).
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    stop = stop_on_signals()
     node = FakeBattery()
-    try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    spin_until_stopped(executor, stop)
+    executor.shutdown()
+    node.destroy_node()
+    rclpy.try_shutdown()
