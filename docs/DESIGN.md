@@ -123,7 +123,10 @@ trees, a docking server's states) remains theirs.
   exits with `os._exit(0)` without destroying the node. A program that
   spins a `StatechartNode` on its own executor calls `shut_down(node,
   executor)` the same way; `StatechartNode.destroy_node` finishes the
-  teardown too.
+  teardown too, and destroys the lifecycle state machine, which rclpy's
+  `LifecycleNode` leaves alive: it holds the node's rcl handle, so the DDS
+  participant and its receive threads would outlive `rclpy.shutdown`, and
+  the process exit, which unloads the RMW library, crashed under them.
   The signal handling is `statechart_ros.spin.stop_on_signals` and
   `spin_until_stopped`; the viewer's and `fake_battery`'s `main` use them
   too and stop their own work (the viewer's HTTP server and event streams)

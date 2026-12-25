@@ -168,6 +168,16 @@ class StatechartNode(LifecycleNode):
         """Destroy the node, after what its stopped chart left running (``finish_teardown``)."""
         finish_teardown(self, 0.0)
         super().destroy_node()
+        # rclpy's LifecycleNode (Jazzy at least) never destroys its state
+        # machine, which holds the node's rcl handle and so the context: the
+        # DDS participant and its receive threads would outlive the program
+        # and crash it at exit (the RMW library is unloaded under them).
+        state_machine = getattr(self, '_state_machine', None)
+        if state_machine is not None:
+            try:
+                state_machine.destroy_when_not_in_use()
+            except Exception:  # noqa: B902 - already destroyed
+                pass
 
     def _teardown(self):
         self._cancel_interface_check()

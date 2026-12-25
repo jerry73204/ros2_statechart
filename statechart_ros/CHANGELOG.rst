@@ -4,6 +4,7 @@ Changelog for package statechart_ros
 
 Forthcoming
 -----------
+* Fix: ``statechart_node`` died with SIGSEGV at shutdown about once in a hundred stops, more often with traffic. ``StatechartNode.destroy_node`` now destroys the lifecycle state machine, which rclpy's ``LifecycleNode`` leaves alive (Jazzy at least). It held the node's rcl handle, so the node stayed in the ROS graph, its DDS participant and receive threads outlived ``rclpy.shutdown``, and the process exit unloaded the RMW library under a receive thread handling a packet. ``test_destroy_node.py``: the node leaves the graph after ``destroy_node`` (fails before the fix).
 * ``statechart_ros.spin.stop_on_signals()`` and ``spin_until_stopped(executor, stop)``: the SIGINT and SIGTERM handling of ``statechart_node`` (a second signal ends the process at once), public for other programs' ``main`` that initialize rclpy with ``SignalHandlerOptions.NO`` and stop in order with ROS still up; ``statechart_node`` uses them.
 * The interface check reads action servers and clients by the ``Node`` methods where rclpy has them (Lyrical and later, where ``rclpy.action.graph`` is gone) and by ``rclpy.action.graph`` on Humble, Jazzy and Kilted.
 
