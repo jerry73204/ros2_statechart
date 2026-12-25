@@ -103,6 +103,27 @@ trees, a docking server's states) remains theirs.
   `sc_ros.stop`; the engine's own `stop()` would only cancel invokes. The
   chart's own top-level `<final>` ends there too, through
   `done.state.sc_ros_root`, and its donedata is kept as the run's result.
+- **Shutdown.** Stopping a chart leaves work behind for a moment: each open
+  action goal is cancelled on a `cancel-<server>` thread that waits for the
+  server to confirm, and the teardown destroys action clients and servers
+  1 s after removing them from the node (`host.destroy_waitable`), so that
+  the executor never takes from a destroyed handle. Both call into rclpy:
+  a process that destroys the node, shuts ROS down or exits under them may
+  crash (SIGSEGV), and rclpy's default signal handler, which shuts the
+  context down at the signal, keeps cancels from reaching their servers.
+  So the node's `main` installs its own SIGINT and SIGTERM handler
+  (`SignalHandlerOptions.NO`; a second signal ends the process at once)
+  and stops in order with ROS still up (`statechart_ros.node.shut_down`):
+  the executor keeps spinning on a helper thread, the chart stops, the
+  cancels get up to 2 s to be confirmed (then a server that never confirms
+  is left alone), the lifecycle shutdown removes the chart's interfaces,
+  the executor stops (running callbacks get 0.5 s), the pending action
+  clients and servers are destroyed (`host.finish_teardown`), then the node
+  and ROS; exit code 0, under 5 s. If a thread still runs after that, it
+  exits with `os._exit(0)` without destroying the node. A program that
+  spins a `StatechartNode` on its own executor calls `shut_down(node,
+  executor)` the same way; `StatechartNode.destroy_node` finishes the
+  teardown too.
 - **Parameters.** `chart` (path or `package://`), `autostart`,
   `debug_events`, `status_rate_max` (Hz, default 20; status changes in
   between are coalesced), `datamodel_publish` (names of datamodel values in
@@ -256,7 +277,7 @@ and in invoke kinds, which are Python packages installed like any other.
   binaries, so `statechart_ros_nav2` is built and tested on Humble and
   Jazzy only. On Humble, rclpy's executor raises `InvalidHandle` when an
   entity is destroyed while it waits (as a lifecycle cleanup does);
-  `statechart_ros.spin.spin` retries, and the node's `main` uses it.
+  `statechart_ros.spin.spin` retries, and the node's `main` does the same.
 - python-statemachine is not in Ubuntu, and the ROS buildfarm does not allow
   pip dependencies for binary packages, so `python_statemachine_vendor`
   ships a pinned release; the version is raised only with the engine probes

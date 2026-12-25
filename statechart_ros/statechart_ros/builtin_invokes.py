@@ -201,20 +201,21 @@ class ActionKind(InvokeKind):
         timeout = self.attr('cancel_timeout')
         host = self.host
 
-        def wait_and_release():
+        def wait_and_release(abort):
             try:
                 handle.cancel_goal_async()
                 deadline = host.now() + timeout
                 while not result_future.done() and host.now() < deadline:
-                    threading.Event().wait(POLL)
+                    if abort.wait(POLL):
+                        return   # the node shuts down (statechart_ros.host.finish_teardown)
                 if not result_future.done():
                     host.logger().warning(f'{self.server}: cancel not confirmed within '
                                           f'{timeout:g} s; sending the next goal anyway')
             finally:
                 gate.release()
 
-        threading.Thread(target=wait_and_release, daemon=True,
-                         name=f'cancel-{self.server}').start()
+        from statechart_ros.host import start_helper
+        start_helper(host.node, wait_and_release, f'cancel-{self.server}')
 
 
 class ServiceCallKind(InvokeKind):

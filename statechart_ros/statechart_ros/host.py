@@ -16,6 +16,7 @@
 """The node's side of a running chart: ROS time, timers, outputs, server gates."""
 
 import threading
+import time
 
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.qos import (DurabilityPolicy, HistoryPolicy, qos_profile_sensor_data, QoSProfile,
@@ -56,28 +57,128 @@ def fill_message(msg, value):
     return msg
 
 
+class _Teardown:
+    """
+    What a node's charts leave running after they stop, so that it can be finished.
+
+    Leaving a state cancels its action goal on a ``cancel-SERVER`` thread that
+    waits for the server to confirm; the chart's teardown removes action
+    clients and servers from the node and destroys them a little later. Both
+    call into rclpy, so the process must not destroy the node, shut ROS down
+    or exit while they run (an exit under them ended in SIGSEGV).
+    ``finish_teardown`` waits for them and destroys what is left.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.threads = set()
+        self.pending = {}        # id(waitable): (timer, waitable)
+        self.abort = threading.Event()
+
+
+_teardowns = {}
+_teardowns_lock = threading.Lock()
+
+
+def _teardown_of(node):
+    with _teardowns_lock:
+        return _teardowns.setdefault(id(node), _Teardown())
+
+
+def start_helper(node, target, name):
+    """Start a daemon thread that ``finish_teardown(node)`` waits for."""
+    td = _teardown_of(node)
+
+    def run():
+        try:
+            target(td.abort)
+        finally:
+            with td.lock:
+                td.threads.discard(thread)
+
+    thread = threading.Thread(target=run, daemon=True, name=name)
+    with td.lock:
+        td.threads.add(thread)
+    thread.start()
+    return thread
+
+
 def destroy_waitable(node, waitable, delay=1.0):
     """
     Destroy an action client or server without racing the executor.
 
     The executor may be inside a wait that includes the waitable; removing it
     from the node first and destroying it a little later keeps the executor
-    from taking data from a destroyed handle.
+    from taking data from a destroyed handle. ``finish_teardown(node)``
+    destroys at once what is still waiting.
     """
     try:
         node.remove_waitable(waitable)
     except Exception:  # noqa: B902 - already removed
         pass
+    td = _teardown_of(node)
+    key = id(waitable)
 
     def destroy():
-        try:
-            waitable.destroy()
-        except Exception:  # noqa: B902 - the node may be gone
-            pass
+        with td.lock:
+            if td.pending.pop(key, None) is None:
+                return           # destroyed by finish_teardown meanwhile
+        _destroy_now(waitable)
 
     timer = threading.Timer(delay, destroy)
     timer.daemon = True
+    with td.lock:
+        td.pending[key] = (timer, waitable)
     timer.start()
+
+
+def _destroy_now(waitable):
+    try:
+        waitable.destroy()
+    except Exception:  # noqa: B902 - the node may be gone
+        pass
+
+
+def finish_teardown(node, timeout=2.0):
+    """
+    Wait for what a stopped chart left running on ``node``; return what still runs.
+
+    Call it after the chart stopped (``runner.shutdown``, a lifecycle cleanup
+    or shutdown) and before ``destroy_node``, ``rclpy.shutdown`` or the end of
+    the process. First, while some executor still spins the node, the goal
+    cancels may wait up to ``timeout`` seconds (steady time) for their
+    servers to confirm; then they stop waiting (a server that never confirms
+    is left alone) and their threads end. Then the action clients and servers
+    waiting to be destroyed are destroyed here: when the node is still
+    spinning, the executor must not wait on them any more (the caller should
+    have stopped spinning, or at least called ``finish_teardown`` from
+    outside the executor). Returns the names of threads still alive after a
+    further short join, normally none.
+    """
+    td = _teardown_of(node)
+    deadline = time.monotonic() + max(0.0, timeout)
+    for thread in _threads(td):
+        thread.join(max(0.0, deadline - time.monotonic()))
+    td.abort.set()               # remaining cancels stop waiting
+    for thread in _threads(td):
+        thread.join(0.5)
+    with td.lock:
+        pending = list(td.pending.values())
+        td.pending.clear()
+    for timer, waitable in pending:
+        timer.cancel()
+        _destroy_now(waitable)
+    left = [t.name for t in _threads(td)]
+    if not left:
+        with _teardowns_lock:
+            if _teardowns.get(id(node)) is td:
+                del _teardowns[id(node)]
+    return left
+
+
+def _threads(td):
+    with td.lock:
+        return [t for t in td.threads if t.is_alive()]
 
 
 class Gate:

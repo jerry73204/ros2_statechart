@@ -2,6 +2,12 @@
 Changelog for package statechart_ros
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+0.1.10 (2026-12-25)
+-------------------
+* Ordered shutdown: ``statechart_node`` takes SIGINT and SIGTERM itself (``SignalHandlerOptions.NO``; a second signal ends the process at once) and stops with ROS still up, by the new ``statechart_ros.node.shut_down(node, executor)``: the executor keeps spinning while the chart stops, goal cancels get up to 2 s to be confirmed, then the lifecycle shutdown, the executor, the action clients and servers, the node and ROS; exit code 0 in under 5 s. Before, rclpy's handler shut ROS down first: cancels never reached their servers, open goals of ``ros:action_server`` ended with "publisher's context is invalid", and the process exited under the cancel threads and the timers destroying action clients, which crashed some applications with SIGSEGV. If a thread still runs after the stop, ``main`` exits with ``os._exit(0)`` without destroying the node (DESIGN.md section 4, "Shutdown").
+* ``statechart_ros.host.finish_teardown(node, timeout)``: waits for a stopped chart's goal cancels (steady time, then they stop waiting) and destroys at once the action clients and servers still waiting to be destroyed; returns the threads still running. ``StatechartNode.destroy_node`` calls it. Cancel threads are started by ``host.start_helper``.
+* ``test_shutdown.py``: SIGINT and SIGTERM with a job goal and an action goal open, also with a server that never confirms the cancel (``STATECHART_SHUTDOWN_REPEATS`` repeats each case).
+
 0.1.9 (2026-12-06)
 ------------------
 * Option specs: a slot may register its options by spec files, ``specs: GLOB`` (or a list of globs, relative to the package's share directory) beside the options mapped to charts. A spec is a YAML mapping with ``name``, ``chart`` (default ``chart.scxml`` beside it), ``params`` (a type name or ``{type, default}`` each) and ``outcomes``; other keys are kept for the application. The loader declares a ``<data>`` for each parameter, with its default or ``None``; a chart that declares one itself is an error (rule 11). The spec's outcomes must be among the slot's and the chart's finals among them (rule 5). A spec without a name, a missing chart and a glob without files are errors naming the file; two registrations of one option name both files (FORMAT.md section 5, docs/phases/P10-option-specs.md).

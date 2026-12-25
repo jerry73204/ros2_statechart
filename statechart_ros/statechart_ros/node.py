@@ -23,7 +23,10 @@ activate enters the initial configuration, deactivate exits every state
 
 import ast
 import json
+import os
 import re
+import signal
+import sys
 import threading
 import time
 
@@ -32,16 +35,17 @@ import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
 from rclpy.exceptions import ParameterUninitializedException
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, ShutdownException
 from rclpy.lifecycle import Node as LifecycleNode
 from rclpy.lifecycle import TransitionCallbackReturn
 from rclpy.parameter import Parameter
+from rclpy.signals import SignalHandlerOptions
 from statechart_ros import interface as interface_mod
 from statechart_ros import introspection
-from statechart_ros.host import destroy_waitable, qos_profile, RosHost
+from statechart_ros.host import destroy_waitable, finish_teardown, qos_profile, RosHost
 from statechart_ros.loader import ChartError, load_chart
 from statechart_ros.runtime import call_with, ChartRunner, to_json
-from statechart_ros.spin import spin
+from statechart_ros.spin import InvalidHandle
 from statechart_ros.validate import errors, import_interface, import_model, matches, validate
 from statechart_ros_msgs.srv import GetStructure, SendEvent
 
@@ -160,6 +164,11 @@ class StatechartNode(LifecycleNode):
     def on_shutdown(self, state):
         self._teardown()
         return TransitionCallbackReturn.SUCCESS
+
+    def destroy_node(self):
+        """Destroy the node, after what its stopped chart left running (``finish_teardown``)."""
+        finish_teardown(self, 0.0)
+        super().destroy_node()
 
     def _teardown(self):
         self._cancel_interface_check()
@@ -612,29 +621,118 @@ class StatechartNode(LifecycleNode):
             goal['done'].set()
 
 
+# Seconds an ordered stop may take: the chart, then its goal cancels, then the
+# executor's running callbacks. Together under 5 s, the grace period launch
+# tools commonly give between SIGINT and SIGTERM.
+CHART_STOP_TIMEOUT = 2.0
+CANCEL_TIMEOUT = 2.0
+CALLBACKS_TIMEOUT = 0.5
+
+
+def shut_down(node, executor, chart_timeout=CHART_STOP_TIMEOUT,
+              cancel_timeout=CANCEL_TIMEOUT, callbacks_timeout=CALLBACKS_TIMEOUT):
+    """
+    Stop a StatechartNode in order, with ROS still up; return what still runs.
+
+    For a program that spins the node on its own executor: call it from the
+    thread that spun it, after spinning stopped, and before ``destroy_node``
+    and ``rclpy.shutdown``. The steps:
+
+    1. the executor spins again on a helper thread, so that servers can
+       confirm cancels and open goals of the chart's action servers can end;
+    2. the chart stops (``runner.shutdown``): every state is exited, every
+       invoke cancelled;
+    3. the goal cancels wait up to ``cancel_timeout`` s for their servers
+       (a server that never confirms is left alone after that);
+    4. the lifecycle shutdown removes the chart's ROS interfaces;
+    5. the executor stops; running callbacks get ``callbacks_timeout`` s;
+    6. action clients and servers are destroyed (``host.finish_teardown``).
+
+    Returns the names of threads still running (normally none). When it is
+    not empty, destroying the node could crash the process: end it with
+    ``os._exit`` instead, as ``main`` does.
+    """
+    log = node.get_logger()
+    spinning = threading.Event()
+
+    def spin_until():
+        while not spinning.is_set() and executor.context.ok():
+            try:
+                executor.spin_once(timeout_sec=0.05)
+            except Exception:  # noqa: B902 - entities destroyed while stopping
+                pass
+
+    spinner = threading.Thread(target=spin_until, daemon=True, name='statechart-stop-spin')
+    spinner.start()
+    if node.runner is not None:
+        try:
+            node.runner.shutdown(timeout=chart_timeout)
+        except Exception as exc:  # noqa: B902 - stopping anyway
+            log.warning(f'stopping the chart: {exc!r}')
+    left = finish_teardown(node, cancel_timeout)
+    try:
+        if node._state_machine.current_state[1] in ('unconfigured', 'inactive', 'active'):
+            node.trigger_shutdown()
+    except Exception as exc:  # noqa: B902 - destroy_node frees the rest
+        log.warning(f'lifecycle shutdown: {exc!r}')
+    spinning.set()
+    spinner.join(1.0)
+    stopper = threading.Thread(target=executor.shutdown, daemon=True,
+                               name='statechart-stop-executor')
+    stopper.start()
+    stopper.join(callbacks_timeout)
+    if stopper.is_alive():
+        left.append(stopper.name)
+    left += finish_teardown(node, 0.0)
+    return left
+
+
+def _stop_on_signals():
+    """Return an Event that SIGINT or SIGTERM sets; a second signal ends the process."""
+    stop = threading.Event()
+
+    def handler(signum, frame):
+        if stop.is_set():
+            os._exit(1)
+        stop.set()
+
+    signal.signal(signal.SIGINT, handler)
+    signal.signal(signal.SIGTERM, handler)
+    return stop
+
+
 def main(args=None):
-    rclpy.init(args=args)
+    # rclpy's signal handler would shut the context down at once, under the
+    # chart's threads; here a signal only asks for the ordered stop.
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    stop = _stop_on_signals()
     node = StatechartNode()
     executor = MultiThreadedExecutor()
     executor.add_node(node)
+    if node.get_parameter('autostart').value:
+        def bring_up():
+            if node.trigger_configure() == TransitionCallbackReturn.SUCCESS:
+                node.trigger_activate()
+        threading.Thread(target=bring_up, daemon=True).start()
     try:
-        if node.get_parameter('autostart').value:
-            def bring_up():
-                if node.trigger_configure() == TransitionCallbackReturn.SUCCESS:
-                    node.trigger_activate()
-            threading.Thread(target=bring_up, daemon=True).start()
-        spin(executor)
-    except (KeyboardInterrupt, ExternalShutdownException):
+        while not stop.is_set() and executor.context.ok():
+            try:
+                executor.spin_once(timeout_sec=0.1)
+            except InvalidHandle:
+                continue
+    except (KeyboardInterrupt, ExternalShutdownException, ShutdownException):
         pass
-    finally:
-        try:
-            if node.runner is not None:
-                if not node.context.ok():
-                    node.runner.observers.clear()
-                    node.runner.status_observers.clear()
-                node.runner.shutdown(timeout=2.0)
-        except Exception:  # noqa: B902
-            pass
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    if not executor.context.ok():
+        # ROS was shut down by someone else: nothing to publish to any more.
+        if node.runner is not None:
+            node.runner.observers.clear()
+            node.runner.status_observers.clear()
+    left = shut_down(node, executor)
+    if left:
+        node.get_logger().warning(f'{left[0]} still running; exiting without destroying '
+                                  'the node')
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+    node.destroy_node()
+    rclpy.try_shutdown()
