@@ -2,6 +2,10 @@
 Changelog for package statechart_ros
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Fix: an accepted goal of ``ros:action_server`` was aborted when the chart took more than 30 s (``REPLY_TIMEOUT``) to process its event, while the chart went on and ran the job: its client was told ABORTED (with an empty result) of a job the robot then did. A mission chart whose job start waited on two journal fsyncs of a slow disk (11 and 20 s) did so. The goal now waits as long as the chart runs, with one warning past 30 s, and is aborted only if the chart stops first or the worker raises. ``test_node.py``: a goal whose event takes longer than the reply timeout succeeds (fails before the fix).
+
 0.1.11 (2026-12-25)
 -------------------
 * Fix: ``statechart_node`` died with SIGSEGV at shutdown about once in a hundred stops, more often with traffic. ``StatechartNode.destroy_node`` now destroys the lifecycle state machine, which rclpy's ``LifecycleNode`` leaves alive (Jazzy at least). It held the node's rcl handle, so the node stayed in the ROS graph, its DDS participant and receive threads outlived ``rclpy.shutdown``, and the process exit unloaded the RMW library under a receive thread handling a packet. ``test_destroy_node.py``: the node leaves the graph after ``destroy_node`` (fails before the fix).

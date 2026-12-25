@@ -141,6 +141,9 @@ class Model:
     def job_status(self, cancel_requested):
         return 'canceled' if cancel_requested else 'aborted'
 
+    def slow(self):
+        time.sleep(1.5)            # a macrostep that waits on a slow disk
+
 
 @pytest.fixture(scope='module')
 def ros():
@@ -492,6 +495,37 @@ def test_action_server_input(harness, ros):
     assert wait_for(result.done)
     assert result.result().status == GoalStatus.STATUS_CANCELED
     assert h.wait_config({'a'})
+    client.destroy()
+
+
+def test_a_goal_whose_event_takes_longer_than_the_reply_timeout_is_not_aborted(
+        harness, ros, monkeypatch):
+    # The chart takes the goal's event in a macrostep longer than REPLY_TIMEOUT:
+    # the goal waits for it and ends as the chart says, never aborted while the
+    # chart runs the job.
+    import statechart_ros.node as node_mod
+    monkeypatch.setattr(node_mod, 'REPLY_TIMEOUT', 0.5)
+    h = harness('<ros:model class="test_node:Model"/>'
+                '<ros:action_server name="~/run" type="example_interfaces/action/Fibonacci" '
+                'event="job" result_on="finish"/>'
+                '<state id="a"><transition event="job" target="busy"/>'
+                '<ros:ignore event="finish"/></state>'
+                '<state id="busy"><ros:on_entry run="slow"/>'
+                '<ros:refuse event="job" reason="busy"/>'
+                '<transition event="finish" target="a"/></state>', name='asrv_slow')
+    client = ActionClient(h.client_node, Fibonacci, '/asrv_slow/run')
+    assert client.wait_for_server(timeout_sec=5.0)
+    send = client.send_goal_async(Fibonacci.Goal(order=1))
+    assert wait_for(send.done)
+    handle = send.result()
+    assert handle.accepted
+    result = handle.get_result_async()
+    assert h.wait_config({'busy'})
+    time.sleep(0.5)
+    assert not result.done()            # past REPLY_TIMEOUT, still running
+    h.send('finish')
+    assert wait_for(result.done)
+    assert result.result().status == GoalStatus.STATUS_SUCCEEDED
     client.destroy()
 
 

@@ -43,7 +43,7 @@ from statechart_ros import interface as interface_mod
 from statechart_ros import introspection
 from statechart_ros.host import destroy_waitable, finish_teardown, qos_profile, RosHost
 from statechart_ros.loader import ChartError, load_chart
-from statechart_ros.runtime import call_with, ChartRunner, to_json
+from statechart_ros.runtime import call_with, ChartRunner, FutureTimeout, to_json
 from statechart_ros.spin import InvalidHandle, stop_on_signals
 from statechart_ros.validate import errors, import_interface, import_model, matches, validate
 from statechart_ros_msgs.srv import GetStructure, SendEvent
@@ -388,6 +388,35 @@ class StatechartNode(LifecycleNode):
             self.get_logger().error(f'event processing failed: {exc!r}')
             return None
 
+    def _wait_accepted(self, future, what):
+        """
+        Wait for the result of an accepted goal's event as long as the chart runs.
+
+        The chart processes the event whatever the wait: aborting the goal after
+        REPLY_TIMEOUT left the chart running a job its client had been told was
+        aborted (a macrostep that waits on a slow disk took over 30 s). Past
+        REPLY_TIMEOUT a warning says so once; None only if the chart stops first
+        or the worker raised.
+        """
+        start = time.monotonic()
+        warned = False
+        while True:
+            try:
+                return future.result(timeout=0.5)
+            except FutureTimeout:
+                if self.runner is None or not self.runner.running:
+                    self.get_logger().error(f'{what}: the chart stopped before it processed '
+                                            'the goal')
+                    return None
+                if not warned and time.monotonic() - start > REPLY_TIMEOUT:
+                    warned = True
+                    self.get_logger().warning(
+                        f'{what}: the chart has not processed the goal after '
+                        f'{REPLY_TIMEOUT:g} s; still waiting (the goal stays accepted)')
+            except Exception as exc:  # noqa: B902 - the worker's error
+                self.get_logger().error(f'{what}: event processing failed: {exc!r}')
+                return None
+
     def _send_event(self, request, response):
         """Answer the generic SendEvent service (~/send_event and ros:service_server)."""
         return self._answer_send_event(request.event, request.data, response)
@@ -477,8 +506,9 @@ class StatechartNode(LifecycleNode):
             node._goal = {'handle': goal_handle, 'done': done, 'el': el, 'type': action_type,
                           'outcome': None}
             try:
-                result = node._wait(node.runner.post(el.get('event'),
-                                                     {'goal': goal_handle.request}))
+                result = node._wait_accepted(node.runner.post(el.get('event'),
+                                                              {'goal': goal_handle.request}),
+                                             f'goal of {el.get("name")}')
                 if result is None or not result.handled:
                     goal_handle.abort()
                     return action_type.Result()

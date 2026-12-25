@@ -74,7 +74,7 @@ validator requires the `<data>` element to exist.
 |---|---|---|
 | `ros:subscribe` | `topic`, `type`, `event`, optional `when` (guard on the message), `data` (builder of event data), `qos` (`default`, `sensor`, `latched`) | `event` with `msg` (and builder data) for each message that passes `when` |
 | `ros:service_server` | `name`, `type`, optional `event` (fixed name, or a template whose `{field}` parts are taken from the request's fields, such as `{command}` or `command.{command}`), `reply` (builder) | the event, then the reply after the macrostep (below) |
-| `ros:action_server` | `name`, `type`, `event`, optional `accept` (guard), `feedback` (builder), `result_on` (event name), `result` (builder), `result_status` (builder), `cancel_event`, `cancel_waits` (bool) | `event` with `goal` when accepted; `cancel_event` on a cancel request |
+| `ros:action_server` | `name`, `type`, `event`, optional `accept` (guard), `feedback` (builder), `result_on` (event name), `result` (builder), `result_status` (builder), `cancel_event`, `cancel_waits` (bool) | `event` with `goal` when accepted (the goal waits for the chart to process it however long that takes, with a warning after 30 s, and is aborted only if the chart stops first); `cancel_event` on a cancel request |
 | `ros:timer` | `period` (s), `event` | `event` every period |
 
 **Service replies.** A request becomes an event; after the event is
