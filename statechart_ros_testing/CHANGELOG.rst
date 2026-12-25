@@ -2,6 +2,10 @@
 Changelog for package statechart_ros_testing
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+0.1.11 (2026-12-25)
+-------------------
+* No changes; released with statechart_ros 0.1.11.
+
 0.1.10 (2026-12-25)
 -------------------
 * No changes; released with statechart_ros 0.1.10.

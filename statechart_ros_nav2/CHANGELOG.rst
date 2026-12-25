@@ -2,8 +2,8 @@
 Changelog for package statechart_ros_nav2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+0.1.11 (2026-12-25)
+-------------------
 * ``fake_battery`` takes SIGINT and SIGTERM itself and destroys its node before ROS shuts down, like ``statechart_node``.
 
 0.1.10 (2026-12-25)
