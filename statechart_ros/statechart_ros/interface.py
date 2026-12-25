@@ -25,6 +25,7 @@ differences between two interfaces, each breaking, additive or doc only.
 starts ROS except ``check_graph``, which receives a node.
 """
 
+import functools
 import os
 import re
 import time
@@ -353,10 +354,13 @@ def _service_check(peer):
 
 def _action_check(peer):
     def check(node, others, name, entry):
-        from rclpy.action import graph
-        fn = (graph.get_action_server_names_and_types_by_node if peer == 'server'
-              else graph.get_action_client_names_and_types_by_node)
-        found = _by_node(node, others, lambda n, ns: fn(node, n, ns))
+        method = f'get_action_{peer}_names_and_types_by_node'
+        if hasattr(node, method):  # Lyrical and later: Node methods; rclpy.action.graph is gone
+            getter = getattr(node, method)
+        else:  # Humble, Jazzy, Kilted
+            from rclpy.action import graph
+            getter = functools.partial(getattr(graph, method), node)
+        found = _by_node(node, others, getter)
         return _typed(found, name, entry['type'], f'action {peer}')
     return check
 

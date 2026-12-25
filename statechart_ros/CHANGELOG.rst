@@ -2,6 +2,10 @@
 Changelog for package statechart_ros
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* The interface check reads action servers and clients by the ``Node`` methods where rclpy has them (Lyrical and later, where ``rclpy.action.graph`` is gone) and by ``rclpy.action.graph`` on Humble, Jazzy and Kilted.
+
 0.1.10 (2026-12-25)
 -------------------
 * Ordered shutdown: ``statechart_node`` takes SIGINT and SIGTERM itself (``SignalHandlerOptions.NO``; a second signal ends the process at once) and stops with ROS still up, by the new ``statechart_ros.node.shut_down(node, executor)``: the executor keeps spinning while the chart stops, goal cancels get up to 2 s to be confirmed, then the lifecycle shutdown, the executor, the action clients and servers, the node and ROS; exit code 0 in under 5 s. Before, rclpy's handler shut ROS down first: cancels never reached their servers, open goals of ``ros:action_server`` ended with "publisher's context is invalid", and the process exited under the cancel threads and the timers destroying action clients, which crashed some applications with SIGSEGV. If a thread still runs after the stop, ``main`` exits with ``os._exit(0)`` without destroying the node (DESIGN.md section 4, "Shutdown").
